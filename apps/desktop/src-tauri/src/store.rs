@@ -43,24 +43,85 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Barrier};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static COUNTER: AtomicU64 = AtomicU64::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "jogpad-write-{label}-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tmp_leftovers(dir: &Path) -> usize {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "tmp"))
+            .count()
+    }
 
     #[test]
-    fn writing_replaces_the_file_without_truncating_it_first() {
-        let dir = std::env::temp_dir().join(format!("jogpad-write-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("notes.md");
+    fn write_atomic_creates_parent_dir_replaces_target_and_leaves_no_tmp() {
+        let temp = TempDir::new("replace");
+        let nested = temp.0.join("nested").join("attachments");
+        let path = nested.join("notes.md");
 
         write_atomic(&path, b"first").unwrap();
         write_atomic(&path, b"second").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
-        // The temporary file must not be left lying next to the real one.
-        let leftovers = std::fs::read_dir(&dir)
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().is_some_and(|x| x == "tmp"))
-            .count();
-        assert_eq!(leftovers, 0);
+        assert_eq!(tmp_leftovers(&nested), 0);
 
-        std::fs::remove_dir_all(&dir).ok();
+        let no_ext = nested.join("README");
+        write_atomic(&no_ext, b"plain").unwrap();
+        assert_eq!(std::fs::read_to_string(&no_ext).unwrap(), "plain");
+        assert_eq!(tmp_leftovers(&nested), 0);
+    }
+
+    #[test]
+    fn concurrent_writes_keep_one_complete_payload_and_leave_no_tmp() {
+        let temp = TempDir::new("concurrent");
+        let path = Arc::new(temp.0.join("prefs.json"));
+        let thread_count = 4;
+        let barrier = Arc::new(Barrier::new(thread_count));
+        let payloads: Vec<Vec<u8>> = (0..thread_count)
+            .map(|i| vec![b'a' + u8::try_from(i).unwrap(); 8192])
+            .collect();
+
+        let handles: Vec<_> = payloads
+            .iter()
+            .cloned()
+            .map(|payload| {
+                let path = Arc::clone(&path);
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    write_atomic(&path, &payload).unwrap();
+                })
+            })
+            .collect();
+
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let final_bytes = std::fs::read(path.as_ref()).unwrap();
+        assert!(payloads.contains(&final_bytes));
+        assert_eq!(tmp_leftovers(&temp.0), 0);
     }
 }

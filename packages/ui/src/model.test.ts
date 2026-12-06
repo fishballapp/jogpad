@@ -34,8 +34,8 @@ test('headless bullets land in the default page', () => {
   expect(doc.pages[0]!.items[0]!.text).toBe('loose note');
 });
 
-test('empty file still has a page', () => {
-  expect(parseDoc('').pages.length).toBe(1);
+test('empty file yields one empty default page', () => {
+  expect(stripIds(parseDoc(''))).toEqual([[DEFAULT_PAGE, []]]);
 });
 
 test('page names reject anything that would break the file', () => {
@@ -71,11 +71,16 @@ test('move items before reorders within and across pages', () => {
 
   // No `before`: lands at the end of the named page, even another one.
   expect(model.moveItemsBefore([one], null, 'B')).toBe(true);
-  expect(doc.pages[1]!.items[0]!.text).toBe('one');
+  expect(doc.pages[0]!.items.map(i => i.text)).toEqual(['two', 'three']);
+  expect(doc.pages[1]!.items.map(i => i.text)).toEqual(['one']);
 
   // A `before` that exists elsewhere wins over the named page.
   expect(model.moveItemsBefore([three], one, 'A')).toBe(true);
-  expect(doc.pages[1]!.items[0]!.text).toBe('three');
+  expect(doc.pages[0]!.items.map(i => i.text)).toEqual(['two']);
+  expect(doc.pages[1]!.items.map(i => i.text)).toEqual(['three', 'one']);
+
+  // Dropping back in front of the same follower is a no-op.
+  expect(model.moveItemsBefore([three], one, 'B')).toBe(false);
 
   // A vanished item moves nothing.
   expect(model.moveItemsBefore([999], null, 'A')).toBe(false);
@@ -122,9 +127,8 @@ test('unknown theme falls back to dark and keeps fields', () => {
   expect(prefs.theme).toBe('dark');
   expect(prefs.zoom).toBe(1.2);
 
-  const json2 = '{"active":"Work","zoom":1.0,"width":1.0,"height":1.0,"theme":"system"}';
-  const { prefs: prefs2 } = parsePrefs(json2);
-  expect(prefs2.theme).toBe('system');
+  expect(parsePrefs('{"theme":"light"}').prefs.theme).toBe('light');
+  expect(parsePrefs('{"theme":"system"}').prefs.theme).toBe('system');
 });
 
 test('a channel this build does not know falls back without losing the rest', () => {
@@ -137,7 +141,6 @@ test('a channel this build does not know falls back without losing the rest', ()
 });
 
 test('the menu-bar icon is shown unless prefs say otherwise', () => {
-  expect(defaultPrefs.show_tray_icon).toBe(true);
   expect(parsePrefs('{}').prefs.show_tray_icon).toBe(true);
   expect(parsePrefs('{"show_tray_icon":false}').prefs.show_tray_icon).toBe(false);
   // A value that is not a boolean is ignored, not read as a truth.
@@ -164,47 +167,53 @@ test('parsePrefs carries unknown keys', () => {
     height: 720,
   });
 
-  // Non-json returns default prefs and empty extra
+  // Non-object or malformed json returns default prefs and empty extra.
   expect(parsePrefs('invalid json')).toEqual({ prefs: defaultPrefs, extra: {} });
+  expect(parsePrefs('[]')).toEqual({ prefs: defaultPrefs, extra: {} });
   expect(parsePrefs(null)).toEqual({ prefs: defaultPrefs, extra: {} });
 });
 
-test('adds an item to the active page', () => {
+test('adds a trimmed item to the active page and rejects blank text', () => {
   const model = new Model(parseDoc(''), { ...defaultPrefs });
-  const id = model.addItem('new task');
-  expect(id).not.toBe(null);
-  const activePage = model.doc.pages.find(p => p.name === model.prefs.active);
-  expect(activePage?.items.some(i => i.text === 'new task')).toBe(true);
+  expect(model.addItem('   \n\t  ')).toBeNull();
+  const itemId = model.addItem('  new task  ');
+  if (itemId === null) throw new Error('expected added item id');
+  expect(model.doc.pages[0]!.items).toEqual([{ id: itemId, text: 'new task', isDone: false }]);
 });
 
-test('merge keeps position and done', () => {
+test('merge keeps position and done, and skips single items', () => {
   const md = '## Inbox\n\n- [x] first\n- [ ] second\n- [x] third\n';
   const doc = parseDoc(md);
   const ids = doc.pages[0]!.items.map(i => i.id);
   const model = new Model(doc, { ...defaultPrefs });
 
+  expect(model.mergeItems([ids[0]!])).toBe(false);
   expect(model.mergeItems([ids[0]!, ids[1]!])).toBe(true);
   const inbox = model.doc.pages[0]!;
-  expect(inbox.items.length).toBe(2);
-  expect(inbox.items[0]!.id).toBe(ids[0]!);
-  expect(inbox.items[0]!.text).toBe('first\n\nsecond');
-  expect(inbox.items[0]!.isDone).toBe(true);
-  expect(inbox.items[1]!.id).toBe(ids[2]!);
+  expect(inbox.items).toEqual([
+    { id: ids[0]!, text: 'first\n\nsecond', isDone: true },
+    { id: ids[2]!, text: 'third', isDone: true },
+  ]);
 });
 
-test('move items before across pages and noop', () => {
-  const md = '## PageA\n\n- [ ] item 1\n- [ ] item 2\n\n## PageB\n\n- [ ] item 3\n- [ ] item 4\n';
-  const doc = parseDoc(md);
-  const item1 = doc.pages[0]!.items[0]!.id;
-  const item4 = doc.pages[1]!.items[1]!.id;
-  const model = new Model(doc, { ...defaultPrefs });
+test('renamePage rejects collisions or invalid names and tracks the active page', () => {
+  const model = new Model(parseDoc('## Inbox\n\n## Work\n\n'), {
+    ...defaultPrefs,
+    active: 'Inbox',
+  });
 
-  expect(model.moveItemsBefore([item1], item4, 'PageB')).toBe(true);
-  expect(model.doc.pages[1]!.items.map(i => i.text)).toEqual(['item 3', 'item 1', 'item 4']);
-  expect(model.doc.pages[0]!.items.length).toBe(1);
+  expect(model.renamePage('Inbox', 'Work')).toBe(false);
+  expect(model.renamePage('Inbox', '   ')).toBe(false);
+  expect(model.renamePage('Inbox', 'Bad\nHeading')).toBe(false);
+  expect(model.renamePage('Missing', 'Other')).toBe(false);
+  expect(model.doc.pages.map(page => page.name)).toEqual(['Inbox', 'Work']);
 
-  // No-op drop back to where it already sits
-  expect(model.moveItemsBefore([item1], item4, 'PageB')).toBe(false);
+  expect(model.renamePage('Inbox', '  Today  ')).toBe(true);
+  expect(model.doc.pages.map(page => page.name)).toEqual(['Today', 'Work']);
+  expect(model.prefs.active).toBe('Today');
+
+  expect(model.renamePage('Work', 'Archive')).toBe(true);
+  expect(model.prefs.active).toBe('Today');
 });
 
 test('list text formatting plus check off', () => {
@@ -308,51 +317,65 @@ test('a link in the middle of the text is text', () => {
   expect(body).toBe('see\n![x](attachments/a.png)');
 });
 
-test('editing the body keeps the attachments', () => {
-  const m = new Model(parseDoc(''), { ...defaultPrefs });
-  const id = m.addItem('hello', undefined, [{ name: 'a.png', ref: 'attachments/a.png' }]);
-  expect(id).toBeTruthy();
-  m.updateItem(id as number, 'changed');
-  expect(m.doc.pages[0]!.items[0]!.text).toBe('![a.png](attachments/a.png)\nchanged');
+test('editing the body keeps the attachments and deletes when left empty', () => {
+  const model = new Model(parseDoc(''), { ...defaultPrefs });
+  const itemId = model.addItem('hello', undefined, [{ name: 'a.png', ref: 'attachments/a.png' }])!;
+  model.updateItem(itemId, 'changed');
+  expect(model.doc.pages[0]!.items[0]!.text).toBe('![a.png](attachments/a.png)\nchanged');
   // Blank body with a picture still there is still an item.
-  m.updateItem(id as number, '   ');
-  expect(m.doc.pages[0]!.items[0]!.text).toBe('![a.png](attachments/a.png)');
+  model.updateItem(itemId, '   ');
+  expect(model.doc.pages[0]!.items[0]!.text).toBe('![a.png](attachments/a.png)');
   // Taking the picture away from an item with no body deletes it.
-  m.detach(id as number, 'attachments/a.png');
-  expect(m.doc.pages[0]!.items.length).toBe(0);
+  model.detach(itemId, 'attachments/a.png');
+  expect(model.doc.pages[0]!.items).toEqual([]);
+
+  const plainId = model.addItem('plain')!;
+  expect(model.updateItem(plainId, '   ')).toBe(true);
+  expect(model.doc.pages[0]!.items).toEqual([]);
 });
 
-test('attach dedupes and merge puts every attachment first', () => {
-  const m = new Model(parseDoc(''), { ...defaultPrefs });
-  const a = m.addItem('one', undefined, [{ name: 'a.png', ref: 'attachments/a.png' }]) as number;
-  const b = m.addItem('two', undefined, [{ name: 'b.pdf', ref: 'attachments/b.pdf' }]) as number;
-  expect(m.attach(a, [{ name: 'a.png', ref: 'attachments/a.png' }])).toBe(true);
-  expect(splitItem(m.doc.pages[0]!.items[0]!.text).attachments.length).toBe(1);
-  m.mergeItems([a, b]);
-  expect(m.doc.pages[0]!.items[0]!.text).toBe(
+test('attach and merge dedupe shared attachments and place them before bodies', () => {
+  const model = new Model(parseDoc(''), { ...defaultPrefs });
+  const firstId = model.addItem('one', undefined, [{ name: 'a.png', ref: 'attachments/a.png' }])!;
+  const secondId = model.addItem('two', undefined, [
+    { name: 'a.png', ref: 'attachments/a.png' },
+    { name: 'b.pdf', ref: 'attachments/b.pdf' },
+  ])!;
+  expect(model.attach(firstId, [{ name: 'a.png', ref: 'attachments/a.png' }])).toBe(true);
+  expect(splitItem(model.doc.pages[0]!.items[0]!.text).attachments).toEqual([
+    { name: 'a.png', ref: 'attachments/a.png' },
+  ]);
+  model.mergeItems([firstId, secondId]);
+  expect(model.doc.pages[0]!.items[0]!.text).toBe(
     '![a.png](attachments/a.png)\n[b.pdf](attachments/b.pdf)\none\n\ntwo',
   );
 });
 
 test('copy lists attachments as paths before the text', () => {
-  const m = new Model(parseDoc(''), { ...defaultPrefs });
-  const a = m.addItem('Ask about Q3', undefined, [
+  const model = new Model(parseDoc(''), { ...defaultPrefs });
+  const withAttachmentId = model.addItem('Ask about Q3', undefined, [
     { name: 'a.png', ref: 'attachments/a.png' },
-  ]) as number;
-  const b = m.addItem('plain') as number;
+  ])!;
+  const plainId = model.addItem('plain')!;
   const pathOf = (ref: string) => `/data/${ref}`;
-  expect(m.listText([a], pathOf)).toBe('Attached: `/data/attachments/a.png`\nAsk about Q3');
-  expect(m.listText([a, b], pathOf)).toBe(
+  expect(model.listText([withAttachmentId], pathOf)).toBe(
+    'Attached: `/data/attachments/a.png`\nAsk about Q3',
+  );
+  expect(model.listText([withAttachmentId, plainId], pathOf)).toBe(
     '1. Attached: `/data/attachments/a.png`\n   Ask about Q3\n2. plain',
   );
-  expect(m.attachmentRefs([a, b])).toEqual(['attachments/a.png']);
+  expect(model.attachmentRefs([withAttachmentId, plainId])).toEqual(['attachments/a.png']);
 });
 
-test('a note added to a page with a blank name is not lost', () => {
+test('a note added to a page with a blank name lands in the default page', () => {
   const doc = parseDoc('##  \n\n- [ ] old\n');
   const model = new Model(doc, { ...defaultPrefs, active: '' });
-  expect(model.addItem('new')).not.toBe(null);
-  expect(model.doc.pages.some(p => p.items.some(i => i.text === 'new'))).toBe(true);
+  const itemId = model.addItem('new');
+  if (itemId === null) throw new Error('expected added item id');
+  expect(stripIds(model.doc)).toEqual([
+    ['', [['old', false]]],
+    [DEFAULT_PAGE, [['new', false]]],
+  ]);
 });
 
 test('restored items go back above the item that followed them, else at their old index', () => {

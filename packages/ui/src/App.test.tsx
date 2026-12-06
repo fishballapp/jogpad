@@ -1,30 +1,55 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, expect, test } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, expect, test } from 'vitest';
 import { App } from './App.tsx';
 import { HostProvider } from './context.tsx';
 import { createMemoryHost } from './memory-host.ts';
 import { createStore } from './store.ts';
 
-afterEach(cleanup);
+const originalMatchMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+const originalIsContentEditable = Object.getOwnPropertyDescriptor(
+  HTMLElement.prototype,
+  'isContentEditable',
+);
 
-// jsdom has no matchMedia; the theme hook asks it for the system appearance.
-window.matchMedia = (query: string) =>
-  ({
-    matches: false,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  }) as unknown as MediaQueryList;
+beforeAll(() => {
+  // jsdom has no matchMedia; the theme hook asks it for the system appearance.
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: (query: string) =>
+      ({
+        matches: false,
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }) as unknown as MediaQueryList,
+  });
 
-// Nor isContentEditable, which tells the key handler an item is being edited.
-Object.defineProperty(HTMLElement.prototype, 'isContentEditable', {
-  get(this: HTMLElement) {
-    return this.closest('[contenteditable="true"]') !== null;
-  },
+  // Nor isContentEditable, which tells the key handler an item is being edited.
+  Object.defineProperty(HTMLElement.prototype, 'isContentEditable', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.closest('[contenteditable="true"]') !== null;
+    },
+  });
 });
 
-async function renderPad() {
+afterAll(() => {
+  if (originalMatchMedia) {
+    Object.defineProperty(window, 'matchMedia', originalMatchMedia);
+  } else {
+    Reflect.deleteProperty(window, 'matchMedia');
+  }
+  if (originalIsContentEditable) {
+    Object.defineProperty(HTMLElement.prototype, 'isContentEditable', originalIsContentEditable);
+  } else {
+    Reflect.deleteProperty(HTMLElement.prototype, 'isContentEditable');
+  }
+});
+
+afterEach(cleanup);
+
+async function renderPadWithDeletedItem() {
   const host = createMemoryHost('## Inbox\n\n- [ ] one\n- [ ] two\n');
   const store = await createStore(host);
   render(
@@ -32,36 +57,39 @@ async function renderPad() {
       <App />
     </HostProvider>,
   );
-  const texts = () => store.snapshot().pages[0]?.items.map(i => i.text);
+  const itemTexts = () => store.snapshot().pages[0]?.items.map(item => item.text);
   fireEvent.click(screen.getByText('one'));
   fireEvent.keyDown(document.body, { key: 'Backspace' });
   await screen.findByText('1 item removed');
-  expect(texts()).toEqual(['two']);
-  return { texts };
+  // Flush passive effects so the window keydown listener closes over the new removal.
+  await act(async () => {});
+  expect(itemTexts()).toEqual(['two']);
+  return { itemTexts };
 }
 
-const commandZ = (target: Element) => fireEvent.keyDown(target, { key: 'z', metaKey: true });
+const pressCommandZ = (target: Element) => fireEvent.keyDown(target, { key: 'z', metaKey: true });
 
 test('⌘Z in the list brings the deleted items back', async () => {
-  const { texts } = await renderPad();
-  commandZ(document.body);
-  expect(texts()).toEqual(['one', 'two']);
+  const { itemTexts } = await renderPadWithDeletedItem();
+  pressCommandZ(document.body);
+  expect(itemTexts()).toEqual(['one', 'two']);
   expect(screen.queryByText('1 item removed')).toBeNull();
 });
 
 test('⌘Z while typing is left to the field, and the Undo button still works', async () => {
-  const { texts } = await renderPad();
+  const { itemTexts } = await renderPadWithDeletedItem();
 
-  commandZ(screen.getByPlaceholderText('Next prompt'));
-  expect(texts(), 'the composer keeps ⌘Z').toEqual(['two']);
+  pressCommandZ(screen.getByPlaceholderText('Next prompt'));
+  expect(itemTexts(), 'the composer keeps ⌘Z').toEqual(['two']);
 
   fireEvent.doubleClick(screen.getByText('two'));
   const editor = screen.getByText('two');
   expect(editor.isContentEditable).toBe(true);
-  commandZ(editor);
-  expect(texts(), 'an item being edited keeps ⌘Z').toEqual(['two']);
-  expect(screen.getByText('1 item removed')).toBeTruthy();
+  pressCommandZ(editor);
+  expect(itemTexts(), 'an item being edited keeps ⌘Z').toEqual(['two']);
+  expect(screen.queryByText('1 item removed')).not.toBeNull();
 
   fireEvent.click(screen.getByRole('button', { name: /Undo/ }));
-  expect(texts()).toEqual(['one', 'two']);
+  expect(itemTexts()).toEqual(['one', 'two']);
+  expect(screen.queryByText('1 item removed')).toBeNull();
 });

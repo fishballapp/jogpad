@@ -75,8 +75,7 @@ impl Detector {
     /// True when this press completed a double-tap of the same Shift key.
     /// Which key it was does not matter, but they are told apart so that
     /// left-then-right is not mistaken for a double tap.
-    fn press(&mut self, keycode: i64) -> bool {
-        let now = Instant::now();
+    fn press(&mut self, keycode: i64, now: Instant) -> bool {
         let repeat = self.last_key == Some(keycode)
             && self
                 .last_at
@@ -138,7 +137,7 @@ pub fn listen(tx: Sender<()>) {
                     }
 
                     // Only the press edge counts; the release is the same event type.
-                    if bits & mask != 0 && detector.lock().unwrap().press(keycode) {
+                    if bits & mask != 0 && detector.lock().unwrap().press(keycode, Instant::now()) {
                         let _ = tx.send(());
                     }
                 }
@@ -169,27 +168,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn two_taps_of_the_same_key_fire() {
-        let mut d = Detector::default();
-        assert!(!d.press(KEYCODE_LEFT_SHIFT));
-        assert!(d.press(KEYCODE_LEFT_SHIFT));
-        // State cleared, so a third tap is a fresh first tap.
-        assert!(!d.press(KEYCODE_LEFT_SHIFT));
+    fn two_taps_of_the_same_key_within_window_fire_and_reset() {
+        let base = Instant::now();
+        let mut detector = Detector::default();
+        assert!(!detector.press(KEYCODE_LEFT_SHIFT, base));
+        assert!(detector.press(
+            KEYCODE_LEFT_SHIFT,
+            base + DOUBLE_TAP_WINDOW - Duration::from_millis(1),
+        ));
+        // State cleared, so an immediate third tap is a fresh first tap.
+        assert!(!detector.press(KEYCODE_LEFT_SHIFT, base + DOUBLE_TAP_WINDOW));
+    }
+
+    #[test]
+    fn tap_at_or_past_window_does_not_fire_and_starts_new_pair() {
+        let base = Instant::now();
+        let mut detector = Detector::default();
+        assert!(!detector.press(KEYCODE_LEFT_SHIFT, base));
+        // Exact boundary is excluded (< DOUBLE_TAP_WINDOW), and becomes the new anchor.
+        let at_boundary = base + DOUBLE_TAP_WINDOW;
+        assert!(!detector.press(KEYCODE_LEFT_SHIFT, at_boundary));
+        assert!(detector.press(
+            KEYCODE_LEFT_SHIFT,
+            at_boundary + DOUBLE_TAP_WINDOW - Duration::from_millis(1),
+        ));
+
+        let later = base + Duration::from_secs(2);
+        assert!(!detector.press(KEYCODE_RIGHT_SHIFT, later));
+        assert!(!detector.press(
+            KEYCODE_RIGHT_SHIFT,
+            later + DOUBLE_TAP_WINDOW + Duration::from_millis(1),
+        ));
     }
 
     #[test]
     fn left_then_right_is_not_a_double_tap() {
-        let mut d = Detector::default();
-        assert!(!d.press(KEYCODE_LEFT_SHIFT));
-        assert!(!d.press(KEYCODE_RIGHT_SHIFT));
-        assert!(d.press(KEYCODE_RIGHT_SHIFT));
+        let base = Instant::now();
+        let mut detector = Detector::default();
+        assert!(!detector.press(KEYCODE_LEFT_SHIFT, base));
+        assert!(!detector.press(KEYCODE_RIGHT_SHIFT, base + Duration::from_millis(100)));
+        assert!(detector.press(KEYCODE_RIGHT_SHIFT, base + Duration::from_millis(200)));
     }
 
     #[test]
     fn a_keystroke_between_taps_cancels() {
-        let mut d = Detector::default();
-        assert!(!d.press(KEYCODE_LEFT_SHIFT));
-        d.reset();
-        assert!(!d.press(KEYCODE_LEFT_SHIFT));
+        let base = Instant::now();
+        let mut detector = Detector::default();
+        assert!(!detector.press(KEYCODE_LEFT_SHIFT, base));
+        detector.reset();
+        assert!(!detector.press(KEYCODE_LEFT_SHIFT, base + Duration::from_millis(100)));
     }
 }
