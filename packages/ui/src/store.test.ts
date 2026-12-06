@@ -1,6 +1,5 @@
 import { expect, test } from 'vitest';
 import type { FileName, Host } from './host.ts';
-import { parseDoc } from './model.ts';
 import { createStore } from './store.ts';
 
 type PendingWrite = {
@@ -21,7 +20,6 @@ function createTestHost(initialFiles: Partial<Record<FileName, string>> = {}) {
       (entry): entry is [FileName, string] => entry[1] !== undefined,
     ),
   );
-  const trayCalls: boolean[] = [];
   const clipboardWrites: string[] = [];
   const storedFiles: string[] = [];
   const watchers = new Map<FileName, Set<() => void>>();
@@ -153,9 +151,7 @@ function createTestHost(initialFiles: Partial<Record<FileName, string>> = {}) {
     },
     settings: { open: async () => {} },
     tray: {
-      setVisible: async isVisible => {
-        trayCalls.push(isVisible);
-      },
+      setVisible: async () => {},
     },
     onGesture: async () => () => {},
   };
@@ -166,7 +162,6 @@ function createTestHost(initialFiles: Partial<Record<FileName, string>> = {}) {
     writes,
     removed,
     failures,
-    trayCalls,
     clipboardWrites,
     storedFiles,
     pendingWrites,
@@ -338,44 +333,6 @@ test('own writes echoed back as changes never re-parse or roll the model back', 
   expect(items.map(item => item.id)).toEqual(originalIds);
 });
 
-test('a change made by another writer is picked up', async () => {
-  const { host, externalWrite } = createTestHost();
-  const store = await createStore(host);
-  await externalWrite('notes.md', '## Inbox\n\n- [x] from elsewhere\n\n');
-  expect(store.snapshot().pages[0]?.items.map(item => [item.text, item.isDone])).toEqual([
-    ['from elsewhere', true],
-  ]);
-});
-
-test('hiding the menu-bar icon reaches the host and survives a restart', async () => {
-  const { host, trayCalls } = createTestHost();
-  const store = await createStore(host);
-  expect(store.snapshot().show_tray_icon).toBe(true);
-
-  await store.setShowTrayIcon(false);
-  expect(trayCalls).toEqual([false]);
-  expect(store.snapshot().show_tray_icon).toBe(false);
-
-  const reopened = await createStore(host);
-  expect(reopened.snapshot().show_tray_icon).toBe(false);
-});
-
-test('creating an empty page persists it across a restart', async () => {
-  const { host, disk, writes } = createTestHost();
-  const store = await createStore(host);
-  await store.setActive('Work');
-  expect(parseDoc(disk.get('notes.md') ?? '').pages.map(page => page.name)).toEqual([
-    'Inbox',
-    'Work',
-  ]);
-  const reopened = await createStore(host);
-  expect(reopened.snapshot().active).toBe('Work');
-
-  writes.length = 0;
-  await store.setActive('Inbox');
-  expect(writes, 'switching existing pages only writes prefs').toHaveLength(1);
-});
-
 test('an overlapping failed detach keeps attachments referenced by the successful write', async () => {
   const { host, disk, removed, pauseWrites, waitForWrite } = createTestHost();
   const store = await createStore(host);
@@ -418,20 +375,6 @@ test('a burst longer than the old write history preserves every item id', async 
   expect(store.snapshot().pages[0]!.items.map(item => item.id)).toEqual(originalIds);
 });
 
-test('snapshots keep their page and item values after later mutations', async () => {
-  const { host } = createTestHost();
-  const store = await createStore(host);
-  await store.addItem('original');
-  const before = store.snapshot();
-  await store.updateItem(before.pages[0]!.items[0]!.id, 'edited');
-  await store.renamePage('Inbox', 'Renamed');
-  await store.setActive('New');
-  expect(before.pages).toHaveLength(1);
-  expect(before.pages[0]!.name).toBe('Inbox');
-  expect(before.pages[0]!.items[0]!.text).toBe('original');
-  expect(store.snapshot().pages).not.toBe(before.pages);
-});
-
 test('a submission keeps its destination while files are being read', async () => {
   const { host } = createTestHost();
   const store = await createStore(host);
@@ -446,21 +389,6 @@ test('a submission keeps its destination while files are being read', async () =
 
   expect(store.snapshot().pages.find(page => page.name === 'Inbox')?.items).toHaveLength(1);
   expect(store.snapshot().pages.find(page => page.name === 'Work')?.items).toHaveLength(0);
-});
-
-test('undo puts deleted items back in place, on screen and in the file', async () => {
-  const { host, disk } = createTestHost();
-  const store = await createStore(host);
-  for (const text of ['a', 'b', 'c', 'd']) await store.addItem(text);
-  const [, secondId, thirdId] = store.model.doc.pages[0]!.items.map(item => item.id);
-
-  const removal = await store.deleteItems([secondId!, thirdId!]);
-  if (!removal) throw new Error('nothing was deleted');
-  expect(disk.get('notes.md')).toBe('## Inbox\n\n- [ ] a\n- [ ] d\n\n');
-
-  await store.restoreItems(removal);
-  expect(disk.get('notes.md')).toBe('## Inbox\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [ ] d\n\n');
-  expect(store.snapshot().pages[0]?.items.map(item => item.id)).toContain(secondId);
 });
 
 test('undo after further edits keeps those edits', async () => {

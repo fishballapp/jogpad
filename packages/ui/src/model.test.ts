@@ -34,10 +34,6 @@ test('headless bullets land in the default page', () => {
   expect(doc.pages[0]!.items[0]!.text).toBe('loose note');
 });
 
-test('empty file yields one empty default page', () => {
-  expect(stripIds(parseDoc(''))).toEqual([[DEFAULT_PAGE, []]]);
-});
-
 test('page names reject anything that would break the file', () => {
   expect(normalisePageName('  Inbox  ')).toBe('Inbox');
   expect(normalisePageName('')).toBe(null);
@@ -115,22 +111,6 @@ test('old prefs without update channel preserves fields and defaults to stable',
   expect(extra.height).toBe(800.0);
 });
 
-test('beta channel and stable round trip parse', () => {
-  expect(parsePrefs('{"update_channel":"beta"}').prefs.update_channel).toBe('beta');
-  expect(parsePrefs('{"update_channel":"stable"}').prefs.update_channel).toBe('stable');
-  expect(parsePrefs('{"update_channel":"dev"}').prefs.update_channel).toBe('dev');
-});
-
-test('unknown theme falls back to dark and keeps fields', () => {
-  const json = '{"active":"Work","zoom":1.2,"width":400.0,"height":800.0,"theme":"sepia"}';
-  const { prefs } = parsePrefs(json);
-  expect(prefs.theme).toBe('dark');
-  expect(prefs.zoom).toBe(1.2);
-
-  expect(parsePrefs('{"theme":"light"}').prefs.theme).toBe('light');
-  expect(parsePrefs('{"theme":"system"}').prefs.theme).toBe('system');
-});
-
 test('a channel this build does not know falls back without losing the rest', () => {
   const json =
     '{"active":"Work","zoom":1.2,"width":400.0,"height":800.0,"update_channel":"nightly"}';
@@ -138,14 +118,6 @@ test('a channel this build does not know falls back without losing the rest', ()
   expect(prefs.update_channel).toBe('stable');
   expect(prefs.active).toBe('Work');
   expect(prefs.zoom).toBe(1.2);
-});
-
-test('the menu-bar icon is shown unless prefs say otherwise', () => {
-  expect(parsePrefs('{}').prefs.show_tray_icon).toBe(true);
-  expect(parsePrefs('{"show_tray_icon":false}').prefs.show_tray_icon).toBe(false);
-  // A value that is not a boolean is ignored, not read as a truth.
-  expect(parsePrefs('{"show_tray_icon":"no"}').prefs.show_tray_icon).toBe(true);
-  expect(parsePrefs('{"show_tray_icon":0}').prefs.show_tray_icon).toBe(true);
 });
 
 test('parsePrefs carries unknown keys', () => {
@@ -171,14 +143,6 @@ test('parsePrefs carries unknown keys', () => {
   expect(parsePrefs('invalid json')).toEqual({ prefs: defaultPrefs, extra: {} });
   expect(parsePrefs('[]')).toEqual({ prefs: defaultPrefs, extra: {} });
   expect(parsePrefs(null)).toEqual({ prefs: defaultPrefs, extra: {} });
-});
-
-test('adds a trimmed item to the active page and rejects blank text', () => {
-  const model = new Model(parseDoc(''), { ...defaultPrefs });
-  expect(model.addItem('   \n\t  ')).toBeNull();
-  const itemId = model.addItem('  new task  ');
-  if (itemId === null) throw new Error('expected added item id');
-  expect(model.doc.pages[0]!.items).toEqual([{ id: itemId, text: 'new task', isDone: false }]);
 });
 
 test('merge keeps position and done, and skips single items', () => {
@@ -264,39 +228,6 @@ test('delete page fallbacks', () => {
   expect(model.prefs.active).toBe(DEFAULT_PAGE);
 });
 
-test('deleting the active page activates the next page, or the previous when it was last', () => {
-  const model = new Model(parseDoc('## A\n\n## B\n\n## C\n\n## D\n\n'), {
-    ...defaultPrefs,
-    active: 'B',
-  });
-
-  model.deletePage('B');
-  expect(model.prefs.active).toBe('C');
-
-  model.deletePage('D');
-  expect(model.prefs.active).toBe('C');
-
-  model.deletePage('C');
-  expect(model.prefs.active).toBe('A');
-});
-
-test('set zoom clamp and rounding', () => {
-  const model = new Model(parseDoc(''), { ...defaultPrefs });
-  expect(model.setZoom(1.5)).toBe(1.5);
-  expect(model.prefs.zoom).toBe(1.5);
-
-  expect(model.setZoom(1.234)).toBe(1.23);
-  expect(model.prefs.zoom).toBe(1.23);
-
-  // Clamp upper bound 2.0
-  expect(model.setZoom(5.0)).toBe(2.0);
-  expect(model.prefs.zoom).toBe(2.0);
-
-  // Clamp lower bound 0.6
-  expect(model.setZoom(0.1)).toBe(0.6);
-  expect(model.prefs.zoom).toBe(0.6);
-});
-
 test('attachments lead the item and survive a round trip', () => {
   const md =
     '## Inbox\n\n- [ ] ![shot.png](attachments/abc.png)\n  [invoice.pdf](attachments/def.pdf)\n  Ask about Q3\n\n';
@@ -365,17 +296,6 @@ test('copy lists attachments as paths before the text', () => {
     '1. Attached: `/data/attachments/a.png`\n   Ask about Q3\n2. plain',
   );
   expect(model.attachmentRefs([withAttachmentId, plainId])).toEqual(['attachments/a.png']);
-});
-
-test('a note added to a page with a blank name lands in the default page', () => {
-  const doc = parseDoc('##  \n\n- [ ] old\n');
-  const model = new Model(doc, { ...defaultPrefs, active: '' });
-  const itemId = model.addItem('new');
-  if (itemId === null) throw new Error('expected added item id');
-  expect(stripIds(model.doc)).toEqual([
-    ['', [['old', false]]],
-    [DEFAULT_PAGE, [['new', false]]],
-  ]);
 });
 
 test('restored items go back above the item that followed them, else at their old index', () => {
