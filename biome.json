@@ -105,6 +105,8 @@
     }
   },
   "css": { "parser": { "tailwindDirectives": true } },
+  "markdown": { "formatter": { "enabled": false } },
+  "yaml": { "formatter": { "enabled": false } },
   "overrides": [
     {
       "includes": ["**/*.test.ts", "**/*.test.tsx"],
