@@ -227,11 +227,8 @@ fn build_tray(app: &AppHandle, shows_tray_icon: bool) -> tauri::Result<()> {
     // A template image: macOS recolours it for light and dark menu bars, so
     // the full-colour app icon would look wrong up there.
     let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
-    let tray = TrayIconBuilder::with_id(TRAY_ID).icon(tray_icon);
-    #[cfg(target_os = "macos")]
-    let tray = tray.icon_as_template(true);
-
-    let tray = tray
+    let tray = TrayIconBuilder::with_id(TRAY_ID)
+        .icon_templated(tray_icon)
         .menu(&menu)
         // Left click toggles, right click opens the menu.
         .show_menu_on_left_click(false)

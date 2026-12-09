@@ -20,7 +20,7 @@ markdown file under `~/Library/Application Support/com.ycmjason.jogpad/`.
 
 ## Running it from source
 
-Needs Node 26 or later, pnpm, and a Rust toolchain new enough for Tauri 2 (1.85+).
+Needs Node 26 or later, pnpm, and a Rust toolchain new enough for Tauri 2 (1.92+).
 
 ```sh
 pnpm install
