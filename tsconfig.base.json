@@ -37,7 +37,8 @@
           "runEffectInsideEffect": "error",
           "schemaSyncInEffect": "warning",
           "tryCatchInEffectGen": "error",
-          "unknownInEffectCatch": "error"
+          "unknownInEffectCatch": "error",
+          "unstableApiUsage": "off"
         }
       }
     ]
