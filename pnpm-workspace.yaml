@@ -14,7 +14,6 @@ overrides:
   "@babel/core": "catalog:"
 allowBuilds:
   "@biomejs/biome": true
-  esbuild: true
   sharp: false
 catalog:
   "@astrojs/check": ^0.9.10
