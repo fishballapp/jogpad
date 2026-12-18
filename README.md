@@ -27,9 +27,10 @@ pnpm install
 pnpm -F @jogpad/desktop dev
 ```
 
-macOS asks for Accessibility access the first time you double-tap Shift. Without
-it the app still works as a scratchpad, it just cannot read other apps'
-selections.
+Click the banner in the pad (or Grant Accessibility in the ⋮ menu) to grant
+Accessibility access; JogPad then asks for Input Monitoring itself and restarts
+once. Without them the app still works as a scratchpad, it just cannot watch for
+double-tap Shift or read other apps' selections.
 
 `pnpm -F @jogpad/desktop web` runs the same UI in a browser tab on an
 in-memory host, for front-end work that does not need a Rust build.
