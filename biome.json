@@ -62,7 +62,13 @@
               "effect/ui/testing": "Deep-import one Effect module (e.g. effect/Effect, effect/http/HttpClient): barrels defeat tree-shaking under esbuild (Wrangler) and Metro. See docs/conventions/effect.md.",
               "effect/workflow": "Deep-import one Effect module (e.g. effect/Effect, effect/http/HttpClient): barrels defeat tree-shaking under esbuild (Wrangler) and Metro. See docs/conventions/effect.md.",
               "effect/workers": "Deep-import one Effect module (e.g. effect/Effect, effect/http/HttpClient): barrels defeat tree-shaking under esbuild (Wrangler) and Metro. See docs/conventions/effect.md."
-            }
+            },
+            "patterns": [
+              {
+                "group": ["@aceit/*/src/**"],
+                "message": "Import from @aceit/* public exports rather than internal /src/ paths."
+              }
+            ]
           }
         },
         "noParameterAssign": "off",
